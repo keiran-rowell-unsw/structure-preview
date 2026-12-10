@@ -1,0 +1,4 @@
+Bundled license information:
+
+molstar/build/viewer/molstar.css:
+  /*! normalize.css v3.0.3 | MIT License | github.com/necolas/normalize.css */

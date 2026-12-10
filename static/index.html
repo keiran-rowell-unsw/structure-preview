@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Structure Preview</title>
+  <link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+  <main class="app">
+    <aside class="browser" id="browser" aria-label="Structure files">
+      <div class="browser-toolbar">
+        <button class="icon-button" id="back" type="button" title="Back" aria-label="Back">‹</button>
+        <button class="icon-button" id="up" type="button" title="Parent folder" aria-label="Parent folder">↑</button>
+        <input class="path" id="path" aria-label="Current folder" spellcheck="false">
+        <button class="icon-button" id="refresh" type="button" title="Refresh" aria-label="Refresh">↻</button>
+      </div>
+      <div class="rows" id="rows"></div>
+      <div class="empty" id="empty" hidden>No structures in this folder</div>
+    </aside>
+    <section class="viewer-pane">
+      <header class="viewer-toolbar">
+        <div class="title-block">
+          <span class="title" id="title">Structure Preview</span>
+          <span class="subtitle" id="subtitle">Choose a PDB, mmCIF, CIF, or BinaryCIF file</span>
+        </div>
+        <div class="viewer-actions">
+          <button class="nav-button" id="previous" type="button" title="Previous structure (Left arrow)" aria-label="Previous structure">‹</button>
+          <button class="nav-button" id="next" type="button" title="Next structure (Right arrow)" aria-label="Next structure">›</button>
+          <button class="action-button" id="clear" type="button">Clear</button>
+        </div>
+      </header>
+      <div class="canvas-wrap">
+        <div class="molstar-host" id="viewer"></div>
+        <aside class="info-panel" aria-label="Selected structure metadata">
+          <dl class="metadata" id="metadata"><div><dt>Status</dt><dd>Select a structure to preview</dd></div></dl>
+        </aside>
+        <div class="busy" id="busy"><div class="busy-card"><i class="spinner"></i><span>Starting Mol*…</span></div></div>
+        <div class="error" id="error" role="alert" hidden></div>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="static/app.js"></script>
+</body>
+</html>

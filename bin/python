@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Open OnDemand Passenger uses bin/python as the application interpreter.
+set -euo pipefail
+
+APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ -n "${STRUCTURE_PREVIEW_PYTHON:-}" ]]; then
+  exec "$STRUCTURE_PREVIEW_PYTHON" "$@"
+fi
+
+if [[ -x "$APP_ROOT/.venv/bin/python" ]]; then
+  exec "$APP_ROOT/.venv/bin/python" "$@"
+fi
+
+echo "Structure Preview virtual environment is missing. Create $APP_ROOT/.venv and install requirements.txt." >&2
+exit 1
