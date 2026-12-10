@@ -14,7 +14,9 @@ The interface is intentionally similar to an OS image preview: choose a structur
 - Shows size, modification time, title, method, chains, residues, and models where parseable.
 - Warns before loading files of 500 MiB or larger.
 - Uses local browser assets and does not require external network access at runtime.
-- Accepts `?file=/absolute/path/model.pdb` links from the OOD Files integration.
+- Accepts direct `?file=/absolute/path/model.pdb` links from jobs, reports, emails, or bookmarks.
+- Parses text metadata in a resource-limited subprocess.
+- Ships cache-versioned local assets to prevent stale Mol* deployments.
 
 ## Direct file links
 
@@ -30,15 +32,14 @@ Open OnDemand 4.2.5 does not let an ordinary Passenger app register a file handl
 
 ## Open OnDemand installation
 
-This repository is an OOD Passenger app (`role: passenger`) targeting the cluster's Python 3.6.8 runtime. From the app directory:
+This repository is an OOD Passenger app (`role: passenger`). Python 3.12 is preferred for shared deployment; the current Rocky 8 Python 3.6 runtime remains tested as a legacy option. From the app directory:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install --upgrade 'pip==21.3.1'
+python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-`bin/python` makes Passenger use `.venv/bin/python`. Alternatively, set `STRUCTURE_PREVIEW_PYTHON` to another compatible interpreter with the requirements installed.
+`bin/python` makes Passenger use `.venv/bin/python`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) for the root-owned, read-only `/pun/sys/` installation procedure and [`SECURITY.md`](SECURITY.md) for the security model.
 
 After installation or code changes, restart the PUN if OOD does not automatically reload the app.
 
@@ -56,10 +57,10 @@ All URLs are generated or resolved relative to the OOD mount prefix, so the app 
 - `GET api/file?path=/absolute/structure.pdb`
 - `GET api/metadata?path=/absolute/structure.pdb`
 - `GET api/health`
-- `GET /?file=/absolute/structure.pdb` — open a selected file from OOD Files
+- `GET /?file=/absolute/structure.pdb` — open a selected file directly
 - `GET /?path=/absolute/directory` — open a directory in the preview browser
 
-BinaryCIF files are previewed by Mol*, but detailed server-side BinaryCIF metadata is not parsed. To protect the Passenger process from very large parser allocations, detailed metadata parsing is skipped for files of 100 MiB or larger; the separate load confirmation remains at 500 MiB.
+BinaryCIF files are previewed by Mol*, but detailed server-side BinaryCIF metadata is not parsed. Text metadata parsing runs in a separate resource-limited process and is skipped for files of 100 MiB or larger; the separate browser load confirmation remains at 500 MiB.
 
 ## Tests
 

@@ -2,16 +2,15 @@
 from __future__ import absolute_import
 
 import getpass
+import json
+import logging
 import os
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request, send_file, url_for
-
-try:
-    from Bio.PDB.MMCIF2Dict import MMCIF2Dict
-except ImportError:  # Reported cleanly by the metadata endpoint.
-    MMCIF2Dict = None
 
 
 SUPPORTED_EXTENSIONS = {".pdb", ".cif", ".mmcif", ".bcif"}
@@ -24,8 +23,22 @@ MIME_TYPES = {
     ".bcif": "application/octet-stream",
 }
 
+logging.basicConfig(level=os.environ.get("STRUCTURE_PREVIEW_LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
+
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.config["JSON_SORT_KEYS"] = False
+
+
+def _asset_version():
+    parts = []
+    for name in ("app.css", "app.js"):
+        path = Path(app.root_path) / "static" / name
+        try:
+            stat = path.stat()
+            parts.append("{:x}-{:x}".format(stat.st_size, int(stat.st_mtime * 1000000)))
+        except OSError:
+            parts.append(name)
+    return ".".join(parts)
 
 
 class APIError(Exception):
@@ -91,6 +104,14 @@ def _path_string(path):
     return str(path)
 
 
+def _directory_sort_key(path):
+    try:
+        directory_rank = 0 if path.is_dir() else 1
+    except OSError:
+        directory_rank = 2
+    return (directory_rank, path.name.casefold(), path.name)
+
+
 def _list_item(path):
     try:
         resolved = path.resolve(strict=True)
@@ -114,126 +135,7 @@ def _list_item(path):
         return None
 
 
-def _as_list(value):
-    if value is None:
-        return []
-    return value if isinstance(value, list) else [value]
-
-
-def _first(data, keys):
-    for key in keys:
-        values = _as_list(data.get(key))
-        if values:
-            value = str(values[0]).strip()
-            if value not in ("", ".", "?"):
-                return value
-    return None
-
-
-def _pdb_metadata(path):
-    chains = set()
-    residues = set()
-    models = set()
-    title_parts = []
-    method_parts = []
-    atom_seen = False
-    current_model = "1"
-    b_factor_seen = False
-
-    try:
-        with path.open("r", encoding="ascii", errors="replace") as handle:
-            for line in handle:
-                record = line[0:6].strip().upper()
-                if record == "TITLE":
-                    title_parts.append(line[10:80].strip())
-                elif record == "EXPDTA":
-                    method_parts.append(line[10:80].strip())
-                elif record == "MODEL":
-                    current_model = line[10:14].strip() or str(len(models) + 1)
-                    models.add(current_model)
-                elif record in ("ATOM", "HETATM"):
-                    atom_seen = True
-                    if not models:
-                        models.add(current_model)
-                    chain = line[21:22].strip() or "_"
-                    chains.add(chain)
-                    residue = (chain, line[22:26].strip(), line[26:27].strip())
-                    residues.add(residue)
-                    if len(line) >= 66 and line[60:66].strip():
-                        try:
-                            float(line[60:66])
-                            b_factor_seen = True
-                        except ValueError:
-                            pass
-    except (OSError, UnicodeError):
-        raise APIError("Unable to parse structure file", 422)
-
-    return {
-        "title": " ".join(part for part in title_parts if part).strip() or None,
-        "method": " ".join(part for part in method_parts if part).strip() or None,
-        "chains": sorted(chains),
-        "residues": len(residues),
-        "models": len(models) if atom_seen else 0,
-        "plddt_source": "B-factor (ATOM/HETATM temperature-factor field)" if b_factor_seen else None,
-    }
-
-
-def _cif_metadata(path):
-    if MMCIF2Dict is None:
-        raise APIError("mmCIF metadata support is not installed", 503)
-    try:
-        data = MMCIF2Dict(str(path))
-    except Exception:
-        raise APIError("Unable to parse structure file", 422)
-
-    chains_col = _as_list(data.get("_atom_site.auth_asym_id") or data.get("_atom_site.label_asym_id"))
-    seq_col = _as_list(data.get("_atom_site.auth_seq_id") or data.get("_atom_site.label_seq_id"))
-    ins_col = _as_list(data.get("_atom_site.pdbx_PDB_ins_code"))
-    model_col = _as_list(data.get("_atom_site.pdbx_PDB_model_num"))
-    atom_count = max(len(chains_col), len(seq_col), len(model_col))
-
-    chains = set(str(value) for value in chains_col if str(value) not in (".", "?", ""))
-    models = set(str(value) for value in model_col if str(value) not in (".", "?", ""))
-    if atom_count and not models:
-        models.add("1")
-
-    residues = set()
-    for index in range(atom_count):
-        chain = str(chains_col[index]) if index < len(chains_col) else "_"
-        seq = str(seq_col[index]) if index < len(seq_col) else str(index)
-        ins = str(ins_col[index]) if index < len(ins_col) else ""
-        model = str(model_col[index]) if index < len(model_col) else "1"
-        residues.add((chain, seq, ins))
-
-    qa_metric_names = [str(value).strip().lower() for value in _as_list(data.get("_ma_qa_metric.name"))]
-    modelcif_plddt = any("plddt" in name for name in qa_metric_names)
-    b_iso_values = [str(value).strip() for value in _as_list(data.get("_atom_site.B_iso_or_equiv"))]
-    b_iso = any(value not in ("", ".", "?") for value in b_iso_values)
-    if modelcif_plddt:
-        plddt_source = "ModelCIF pLDDT quality assessment"
-    elif b_iso:
-        plddt_source = "B-factor (_atom_site.B_iso_or_equiv)"
-    else:
-        plddt_source = None
-
-    return {
-        "title": _first(data, ["_struct.title", "_entry.id"]),
-        "method": _first(data, ["_exptl.method", "_struct.pdbx_structure_determination_methodology"]),
-        "chains": sorted(chains),
-        "residues": len(residues),
-        "models": len(models),
-        "plddt_source": plddt_source,
-    }
-
-
-def _metadata(path):
-    extension = path.suffix.lower()
-    if extension == ".pdb":
-        return _pdb_metadata(path)
-    if extension in (".cif", ".mmcif"):
-        return _cif_metadata(path)
-    # BinaryCIF streaming is supported, but parsing it would add a large,
-    # Python-version-sensitive dependency. File facts remain useful to clients.
+def _empty_metadata(note):
     return {
         "title": None,
         "method": None,
@@ -241,22 +143,75 @@ def _metadata(path):
         "residues": None,
         "models": None,
         "plddt_source": None,
-        "metadata_note": "BinaryCIF structural metadata is not available on the server",
+        "metadata_note": note,
     }
+
+
+def _environment_int(name, default, minimum=1):
+    try:
+        value = int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, value)
+
+
+def _metadata(path):
+    if path.suffix.lower() == ".bcif":
+        return _empty_metadata("BinaryCIF structural metadata is not available on the server")
+
+    worker = Path(app.root_path) / "metadata_worker.py"
+    timeout = _environment_int("STRUCTURE_PREVIEW_METADATA_TIMEOUT_SECONDS", 15)
+    worker_env = os.environ.copy()
+    worker_env.pop("PYTHONHOME", None)
+    worker_env.pop("PYTHONPATH", None)
+    try:
+        completed = subprocess.run(
+            [sys.executable, str(worker), str(path)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            universal_newlines=True,
+            timeout=timeout,
+            check=False,
+            close_fds=True,
+            start_new_session=True,
+            cwd=app.root_path,
+            env=worker_env,
+        )
+    except subprocess.TimeoutExpired:
+        return _empty_metadata("Detailed metadata parsing exceeded its time limit")
+    except OSError:
+        return _empty_metadata("Detailed metadata parser could not be started")
+
+    try:
+        payload = json.loads(completed.stdout)
+    except (TypeError, ValueError):
+        payload = None
+
+    if completed.returncode == 0 and payload and payload.get("ok"):
+        return payload["metadata"]
+
+    message = payload.get("error") if isinstance(payload, dict) else None
+    if not message:
+        message = "Detailed metadata parsing exceeded a resource limit or failed"
+    return _empty_metadata(message)
 
 
 @app.after_request
 def security_headers(response):
-    if request.endpoint == "static":
-        response.headers["Cache-Control"] = "private, max-age=3600"
+    if request.endpoint == "static" and request.args.get("v") == _asset_version():
+        response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    elif request.endpoint == "static":
+        response.headers["Cache-Control"] = "no-cache"
     else:
         response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; img-src 'self' data: blob:; "
-        "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; "
+        "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; "
+        "style-src 'self' 'unsafe-inline'; script-src 'self'; "
         "connect-src 'self' blob:; worker-src 'self' blob:; "
-        "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+        "object-src 'none'; frame-src 'none'; base-uri 'self'; "
+        "form-action 'self'; frame-ancestors 'none'"
     )
     return response
 
@@ -277,7 +232,11 @@ def method_not_allowed(_error):
 
 
 @app.errorhandler(500)
-def internal_error(_error):
+def internal_error(error):
+    app.logger.error(
+        "Unhandled Structure Preview error",
+        exc_info=(type(error), error, error.__traceback__),
+    )
     return jsonify({"error": "Internal server error", "status": 500}), 500
 
 
@@ -291,7 +250,7 @@ def list_directory():
     except OSError:
         raise APIError("Unable to list directory", 403)
 
-    children.sort(key=lambda child: (not child.is_dir(), child.name.casefold()))
+    children.sort(key=_directory_sort_key)
     for child in children:
         if child.name.startswith("."):
             continue
@@ -325,7 +284,7 @@ def stream_structure():
         return send_file(
             str(path),
             mimetype=MIME_TYPES[extension],
-            as_attachment=False,
+            as_attachment=True,
             conditional=True,
             last_modified=path.stat().st_mtime,
         )
@@ -363,20 +322,20 @@ def structure_metadata():
 
 @app.route("/api/health", methods=["GET"])
 def health():
-    import flask
-    import sys
+    try:
+        from importlib.metadata import version
+    except ImportError:
+        from importlib_metadata import version
     return jsonify({
         "status": "ok",
         "python": sys.version,
-        "executable": sys.executable,
-        "flask": flask.__version__,
-        "default_directory": _path_string(_default_directory()),
+        "flask": version("Flask"),
     })
 
 
 @app.route("/", methods=["GET"])
 def index():
-    return render_template("index.html")
+    return render_template("index.html", asset_version=_asset_version())
 
 
 if __name__ == "__main__":

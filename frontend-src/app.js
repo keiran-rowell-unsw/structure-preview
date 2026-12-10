@@ -14,7 +14,7 @@ const STORE_KEY = 'structure-preview-state-v1';
 const LARGE_BYTES = 500 * 1024 * 1024;
 const state = {
   cwd: '', parent: null, dirs: [], files: [], selected: '', history: [], historyIndex: -1,
-  viewer: null, loading: false
+  viewer: null, loading: false, browseGeneration: 0
 };
 
 function apiUrl(endpoint, params = {}) {
@@ -50,7 +50,16 @@ function setBusy(busy, text = 'Loading structure…') {
   state.loading = busy;
   elements.busy.querySelector('span').textContent = text;
   elements.busy.hidden = !busy;
+  elements.browser.classList.toggle('locked', busy);
+  elements.browser.setAttribute('aria-busy', String(busy));
+  elements.path.disabled = busy;
+  elements.refresh.disabled = busy;
+  elements.back.disabled = busy || state.historyIndex <= 0;
+  elements.up.disabled = busy || !state.parent;
   for (const button of [elements.previous, elements.next, elements.clear]) button.disabled = busy;
+  elements.rows.querySelectorAll('.file-row').forEach(button => {
+    button.disabled = busy || button.dataset.readable === 'false';
+  });
 }
 function basename(path) { return path ? path.split('/').filter(Boolean).pop() || '/' : ''; }
 function dirname(path) {
@@ -79,25 +88,32 @@ function normalizeListing(data) {
   return { cwd: data.cwd || data.path || '', parent: data.parent ?? null, dirs, files };
 }
 
-async function browse(path, addHistory = true) {
-  showError();
+async function browse(path, addHistory = true, showErrors = true) {
+  const generation = ++state.browseGeneration;
+  if (showErrors) showError();
   elements.rows.setAttribute('aria-busy', 'true');
   try {
     const listing = normalizeListing(await getJson('list', { path }));
+    if (generation !== state.browseGeneration) return false;
     state.cwd = listing.cwd; state.parent = listing.parent; state.dirs = listing.dirs; state.files = listing.files;
     if (addHistory && state.history[state.historyIndex] !== state.cwd) {
       state.history = state.history.slice(0, state.historyIndex + 1);
       state.history.push(state.cwd); state.historyIndex = state.history.length - 1;
     }
     renderBrowser(); saveStored();
-  } catch (error) { showError(error.message); }
-  finally { elements.rows.removeAttribute('aria-busy'); }
+    return true;
+  } catch (error) {
+    if (generation === state.browseGeneration && showErrors) showError(error.message);
+    return false;
+  } finally {
+    if (generation === state.browseGeneration) elements.rows.removeAttribute('aria-busy');
+  }
 }
 
 function renderBrowser() {
   elements.path.value = state.cwd;
-  elements.back.disabled = state.historyIndex <= 0;
-  elements.up.disabled = !state.parent;
+  elements.back.disabled = state.loading || state.historyIndex <= 0;
+  elements.up.disabled = state.loading || !state.parent;
   elements.rows.replaceChildren();
   const fragment = document.createDocumentFragment();
   for (const dir of state.dirs) fragment.appendChild(makeRow(dir, true));
@@ -110,8 +126,9 @@ function renderBrowser() {
 function makeRow(item, isDir) {
   const button = document.createElement('button');
   button.className = `file-row${item.path === state.selected ? ' selected' : ''}`;
-  button.type = 'button'; button.disabled = item.readable === false;
+  button.type = 'button'; button.disabled = state.loading || item.readable === false;
   button.dataset.path = item.path;
+  button.dataset.readable = String(item.readable !== false);
   const icon = document.createElement('span'); icon.className = `file-icon ${isDir ? 'folder' : 'structure'}`;
   const body = document.createElement('span'); body.className = 'file-body';
   const name = document.createElement('span'); name.className = 'file-name'; name.textContent = item.name || basename(item.path);
@@ -138,10 +155,25 @@ async function initViewer() {
     layoutIsExpanded: false,
     layoutShowControls: false, layoutShowSequence: false, layoutShowLog: false,
     layoutShowLeftPanel: false, layoutShowRemoteState: false,
-    viewportShowExpand: false, viewportShowToggleFullscreen: false,
-    viewportShowSelectionMode: false, viewportShowAnimation: false,
+    viewportShowControls: false, viewportShowReset: false,
+    viewportShowScreenshotControls: false, viewportShowSettings: false,
+    viewportShowTrajectoryControls: false, viewportShowExpand: false,
+    viewportShowToggleFullscreen: false, viewportShowSelectionMode: false,
+    viewportShowAnimation: false,
     viewportBackgroundColor: '#10161e', illumination: true
   });
+  state.viewer.plugin.layout.updateProps({
+    isExpanded: false,
+    expandToFullscreen: false,
+    showControls: false
+  });
+  // Mol* formats structure-controlled hover labels as HTML. Disable the
+  // default providers so untrusted PDB/mmCIF text never reaches that sink.
+  state.viewer.plugin.managers.lociLabels.clearProviders();
+  state.viewer.plugin.managers.dragAndDrop.addHandler(
+    'structure-preview-disabled',
+    async () => true
+  );
 }
 
 async function loadStructure(path, metadata) {
@@ -162,6 +194,8 @@ async function loadStructure(path, metadata) {
 async function selectFile(file, restoring = false, providedMetadata = null) {
   if (state.loading || file.readable === false) return;
   state.selected = file.path; renderBrowser(); saveStored(); showError();
+  elements.title.textContent = `Loading ${file.name || basename(file.path)}…`;
+  elements.subtitle.textContent = file.path;
   setBusy(true, 'Reading metadata…');
   try {
     const metadata = providedMetadata || await getJson('metadata', { path: file.path });
@@ -176,8 +210,40 @@ async function selectFile(file, restoring = false, providedMetadata = null) {
     await loadStructure(file.path, metadata);
     elements.title.textContent = metadata.name || file.name;
     elements.subtitle.textContent = metadata.title || metadata.path;
-  } catch (error) { showError(error.message); }
-  finally { setBusy(false); updateNavigation(); }
+  } catch (error) {
+    elements.title.textContent = `Failed to load ${file.name || basename(file.path)}`;
+    elements.subtitle.textContent = file.path;
+    showError(error.message);
+  } finally { setBusy(false); updateNavigation(); }
+}
+
+function directFileFromMetadata(metadata) {
+  return {
+    name: metadata.name || basename(metadata.path),
+    path: metadata.path,
+    format: metadata.format,
+    size: metadata.size,
+    mtime: metadata.mtime,
+    type: 'file',
+    readable: true
+  };
+}
+
+function showDirectFile(metadata) {
+  const file = directFileFromMetadata(metadata);
+  const directory = dirname(metadata.path);
+  state.cwd = directory;
+  state.parent = directory === '/' ? null : dirname(directory);
+  state.dirs = [];
+  state.files = [file];
+  if (state.history[state.historyIndex] !== directory) {
+    state.history = state.history.slice(0, state.historyIndex + 1);
+    state.history.push(directory);
+    state.historyIndex = state.history.length - 1;
+  }
+  renderBrowser();
+  saveStored();
+  return file;
 }
 
 async function openFilePath(path, restoring = false) {
@@ -185,9 +251,15 @@ async function openFilePath(path, restoring = false) {
   setBusy(true, 'Finding structure…');
   try {
     const metadata = await getJson('metadata', { path });
-    await browse(dirname(metadata.path), true);
-    const file = state.files.find(item => item.path === metadata.path);
-    if (!file) throw new Error(`The structure is not present in its parent folder: ${metadata.path}`);
+    const listed = await browse(dirname(metadata.path), true, false);
+    let file = listed ? state.files.find(item => item.path === metadata.path) : null;
+    if (!file && listed) {
+      file = directFileFromMetadata(metadata);
+      state.files.unshift(file);
+      renderBrowser();
+    } else if (!file) {
+      file = showDirectFile(metadata);
+    }
     setBusy(false);
     await selectFile(file, restoring, metadata);
   } catch (error) {
@@ -207,10 +279,21 @@ function openLocation(path) {
   return browse(value);
 }
 
+function renderEmptyMetadata() {
+  const row = document.createElement('div');
+  const dt = document.createElement('dt');
+  const dd = document.createElement('dd');
+  dt.textContent = 'Status';
+  dd.textContent = 'Select a structure to preview';
+  row.append(dt, dd);
+  elements.metadata.replaceChildren(row);
+}
+
 function renderMetadata(metadata) {
   const fields = [
     ['Format', String(metadata.format || '—').toUpperCase()], ['Size', formatBytes(metadata.size)],
     ['Modified', formatDate(metadata.mtime)], ['Models', metadata.models ?? '—'],
+    ...(Number(metadata.models) > 1 ? [['Display', `Displaying model 1 of ${metadata.models}`]] : []),
     ['Chains', Array.isArray(metadata.chains) ? (metadata.chains.join(', ') || '—') : (metadata.chains || '—')],
     ['Residues', metadata.residues ?? '—'], ['Method', metadata.method || '—'],
     ['Color', metadata.plddt_source ? `pLDDT · ${metadata.plddt_source}` : 'Mol* default'],
@@ -225,8 +308,19 @@ function renderMetadata(metadata) {
 async function clearStructures() {
   if (state.loading || !state.viewer) return;
   setBusy(true, 'Clearing canvas…');
-  try { await state.viewer.plugin.clear(); }
-  finally { setBusy(false); }
+  try {
+    await state.viewer.plugin.clear();
+    state.selected = '';
+    saveStored();
+    renderBrowser();
+    elements.title.textContent = 'Structure Preview';
+    elements.subtitle.textContent = 'Choose a PDB, mmCIF, CIF, or BinaryCIF file';
+    renderEmptyMetadata();
+    const url = new URL(window.location.href);
+    url.searchParams.delete('file');
+    window.history.replaceState(window.history.state, '', url);
+    showError();
+  } finally { setBusy(false); }
 }
 
 function wireEvents() {

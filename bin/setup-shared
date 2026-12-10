@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Build a root-owned, read-only shared runtime for an OOD /pun/sys deployment.
+set -euo pipefail
+
+APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHON="${1:-${STRUCTURE_PREVIEW_BOOTSTRAP_PYTHON:-python3.12}}"
+VENV_NEW="$APP_ROOT/.venv.new"
+VENV="$APP_ROOT/.venv"
+
+if [[ "$(id -u)" -ne 0 ]]; then
+  echo "setup-shared must run as root so the runtime can be normalized for all PUN users." >&2
+  exit 1
+fi
+
+"$PYTHON" - <<'PY'
+import sys
+supported = sys.version_info[:2] == (3, 6) or sys.version_info[:2] == (3, 12)
+if not supported:
+    raise SystemExit("Structure Preview supports the tested Python 3.6 or 3.12 runtimes")
+PY
+
+umask 022
+rm -rf "$VENV_NEW"
+"$PYTHON" -m venv "$VENV_NEW"
+if "$VENV_NEW/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 6) else 1)'; then
+  "$VENV_NEW/bin/python" -m pip install --upgrade 'pip==21.3.1'
+else
+  "$VENV_NEW/bin/python" -m pip install --upgrade pip
+fi
+"$VENV_NEW/bin/pip" install --requirement "$APP_ROOT/requirements.txt"
+"$VENV_NEW/bin/python" -m pip check
+"$VENV_NEW/bin/python" - <<'PY'
+import flask
+import Bio
+import numpy
+print("Shared runtime imports verified")
+PY
+
+rm -rf "$VENV"
+mv "$VENV_NEW" "$VENV"
+
+# Shared PUN processes execute as end users: all runtime paths must be readable
+# and directories/executables traversable, but never writable by those users.
+chmod 0755 "$APP_ROOT" "$APP_ROOT/bin" "$APP_ROOT/static" "$APP_ROOT/templates"
+chmod 0755 "$APP_ROOT/bin/python" "$APP_ROOT/bin/setup-shared"
+chmod 0644 \
+  "$APP_ROOT/app.py" \
+  "$APP_ROOT/passenger_wsgi.py" \
+  "$APP_ROOT/metadata_worker.py" \
+  "$APP_ROOT/structure_metadata.py" \
+  "$APP_ROOT/manifest.yml" \
+  "$APP_ROOT/requirements.txt" \
+  "$APP_ROOT/templates/index.html"
+find "$APP_ROOT/static" -type d -exec chmod 0755 {} +
+find "$APP_ROOT/static" -type f -exec chmod 0644 {} +
+find "$VENV" -type d -exec chmod 0755 {} +
+find "$VENV" -type f -exec chmod a-w,a+r {} +
+find "$VENV/bin" -type f -exec chmod 0755 {} +
+
+mkdir -p "$APP_ROOT/tmp"
+chmod 0755 "$APP_ROOT/tmp"
+touch "$APP_ROOT/tmp/restart.txt"
+chmod 0644 "$APP_ROOT/tmp/restart.txt"
+
+# Fail deployment if a representative unprivileged account cannot traverse the
+# runtime. 'nobody' is used only for filesystem checks, never to start the app.
+if command -v runuser >/dev/null 2>&1; then
+  runuser -u nobody -- test -r "$APP_ROOT/templates/index.html"
+  runuser -u nobody -- test -x "$VENV/bin/python"
+  runuser -u nobody -- "$VENV/bin/python" -c 'import flask, Bio, numpy'
+fi
+
+echo "Shared Structure Preview runtime prepared at $APP_ROOT"

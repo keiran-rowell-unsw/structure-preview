@@ -44,11 +44,29 @@ ATOM 2 CA ALA A A 1 1 ? 1.1 2.1 3.1 1.0 82.0 1
 ATOM 3 N GLY B B 2 2 ? 2.0 3.0 4.0 1.0 75.0 1
 """
 
+CIF_LABEL_FALLBACK_TEXT = """data_fallback
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.auth_asym_id
+_atom_site.label_seq_id
+_atom_site.auth_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM 1 CA ALA A ? 1 ? 1.0 2.0 3.0
+ATOM 2 CA GLY A . 2 . 2.0 3.0 4.0
+"""
+
 
 @pytest.fixture
 def files(tmp_path):
     (tmp_path / "visible.pdb").write_text(PDB_TEXT)
     (tmp_path / "sample.mmcif").write_text(CIF_TEXT)
+    (tmp_path / "label-fallback.cif").write_text(CIF_LABEL_FALLBACK_TEXT)
     (tmp_path / ".hidden.pdb").write_text(PDB_TEXT)
     (tmp_path / "notes.txt").write_text("not a structure")
     (tmp_path / "folder").mkdir()
@@ -66,7 +84,7 @@ def test_list_hides_dot_and_unsupported_entries(client, files):
     assert response.status_code == 200
     data = response.get_json()
     assert [entry["name"] for entry in data["entries"]] == [
-        "folder", "sample.mmcif", "visible.pdb"
+        "folder", "label-fallback.cif", "sample.mmcif", "visible.pdb"
     ]
     assert data["large_file_warning_bytes"] == 500 * 1024 * 1024
     assert response.headers["Cache-Control"] == "no-store"
@@ -116,6 +134,15 @@ def test_cif_metadata(client, files):
     assert "B_iso_or_equiv" in data["plddt_source"]
 
 
+def test_cif_metadata_falls_back_to_label_values(client, files):
+    response = client.get("/api/metadata", query_string={"path": str(files / "label-fallback.cif")})
+    data = response.get_json()
+    assert response.status_code == 200
+    assert data["chains"] == ["A"]
+    assert data["residues"] == 2
+    assert data["models"] == 1
+
+
 def test_file_streaming_and_unsupported_format(client, files):
     response = client.get("/api/file", query_string={"path": str(files / "visible.pdb")})
     assert response.status_code == 200
@@ -147,20 +174,27 @@ def test_health_reports_runtime(client):
     assert response.status_code == 200
     data = response.get_json()
     assert data["status"] == "ok"
-    assert data["executable"]
-    assert data["flask"] == "2.0.3"
+    assert data["python"]
+    assert data["flask"]
+    assert "executable" not in data
+    assert "default_directory" not in data
 
 
 def test_index_and_static_cache_policy(client):
     index = client.get("/", environ_overrides={"SCRIPT_NAME": "/pun/dev/structure-preview"})
     assert index.status_code == 200
-    assert b'src="/pun/dev/structure-preview/static/app.js"' in index.data
-    assert b'href="/pun/dev/structure-preview/static/app.css"' in index.data
+    version = backend._asset_version().encode("ascii")
+    assert b'src="/pun/dev/structure-preview/static/app.js?v=' + version + b'"' in index.data
+    assert b'href="/pun/dev/structure-preview/static/app.css?v=' + version + b'"' in index.data
     assert index.headers["Cache-Control"] == "no-store"
 
     static = client.get("/static/app.css")
     assert static.status_code == 200
-    assert static.headers["Cache-Control"] == "private, max-age=3600"
+    assert static.headers["Cache-Control"] == "no-cache"
+
+    versioned = client.get("/static/app.css", query_string={"v": backend._asset_version()})
+    assert versioned.status_code == 200
+    assert versioned.headers["Cache-Control"] == "private, max-age=31536000, immutable"
 
 
 def test_large_file_warning_metadata(client, files, monkeypatch):

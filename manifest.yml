@@ -3,4 +3,5 @@ name: Structure Preview
 category: Files
 subcategory: Biology
 role: passenger
+icon: fas://cubes
 description: Preview a PDB, mmCIF, or BinaryCIF file from a direct path or compact folder list.

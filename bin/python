@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Open OnDemand Passenger uses bin/python as the application interpreter.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 
 APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
