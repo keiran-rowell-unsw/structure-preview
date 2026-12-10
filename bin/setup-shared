@@ -4,7 +4,6 @@ set -euo pipefail
 
 APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON="${1:-${STRUCTURE_PREVIEW_BOOTSTRAP_PYTHON:-python3.12}}"
-VENV_NEW="$APP_ROOT/.venv.new"
 VENV="$APP_ROOT/.venv"
 
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -20,27 +19,28 @@ if not supported:
 PY
 
 umask 022
-rm -rf "$VENV_NEW"
-"$PYTHON" -m venv "$VENV_NEW"
-if "$VENV_NEW/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 6) else 1)'; then
-  "$VENV_NEW/bin/python" -m pip install --upgrade 'pip==21.3.1'
-else
-  "$VENV_NEW/bin/python" -m pip install --upgrade pip
+if [[ -e "$VENV" ]]; then
+  echo "Refusing to replace an existing shared .venv; deploy into a fresh release directory." >&2
+  exit 1
 fi
-"$VENV_NEW/bin/pip" install --requirement "$APP_ROOT/requirements.txt"
-"$VENV_NEW/bin/python" -m pip check
-"$VENV_NEW/bin/python" - <<'PY'
+"$PYTHON" -m venv "$VENV"
+if "$VENV/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 6) else 1)'; then
+  "$VENV/bin/python" -m pip install --upgrade 'pip==21.3.1'
+else
+  "$VENV/bin/python" -m pip install --upgrade pip
+fi
+"$VENV/bin/pip" install --requirement "$APP_ROOT/requirements.txt"
+"$VENV/bin/python" -m pip check
+"$VENV/bin/python" - <<'PY'
 import flask
 import Bio
 import numpy
 print("Shared runtime imports verified")
 PY
 
-rm -rf "$VENV"
-mv "$VENV_NEW" "$VENV"
-
-# Shared PUN processes execute as end users: all runtime paths must be readable
-# and directories/executables traversable, but never writable by those users.
+# Shared PUN processes execute as end users: all runtime paths must be root-owned,
+# readable and traversable, but never writable by those users.
+chown -R root:root "$APP_ROOT"
 chmod 0755 "$APP_ROOT" "$APP_ROOT/bin" "$APP_ROOT/static" "$APP_ROOT/templates"
 chmod 0755 "$APP_ROOT/bin/python" "$APP_ROOT/bin/setup-shared"
 chmod 0644 \

@@ -7,6 +7,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -16,6 +17,9 @@ from flask import Flask, jsonify, render_template, request, send_file, url_for
 SUPPORTED_EXTENSIONS = {".pdb", ".cif", ".mmcif", ".bcif"}
 LARGE_FILE_BYTES = 500 * 1024 * 1024
 METADATA_PARSE_LIMIT_BYTES = 100 * 1024 * 1024
+METADATA_OUTPUT_LIMIT_BYTES = 256 * 1024
+METADATA_WORKER_SEMAPHORE = threading.BoundedSemaphore(1)
+
 MIME_TYPES = {
     ".pdb": "chemical/x-pdb",
     ".cif": "chemical/x-cif",
@@ -164,37 +168,49 @@ def _metadata(path):
     worker_env = os.environ.copy()
     worker_env.pop("PYTHONHOME", None)
     worker_env.pop("PYTHONPATH", None)
+    if not METADATA_WORKER_SEMAPHORE.acquire(timeout=timeout):
+        return _empty_metadata("Detailed metadata parser is busy")
     try:
-        completed = subprocess.run(
-            [sys.executable, str(worker), str(path)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            universal_newlines=True,
-            timeout=timeout,
-            check=False,
-            close_fds=True,
-            start_new_session=True,
-            cwd=app.root_path,
-            env=worker_env,
-        )
-    except subprocess.TimeoutExpired:
-        return _empty_metadata("Detailed metadata parsing exceeded its time limit")
-    except OSError:
-        return _empty_metadata("Detailed metadata parser could not be started")
+        try:
+            completed = subprocess.run(
+                [sys.executable, str(worker), str(path)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                universal_newlines=True,
+                timeout=timeout,
+                check=False,
+                close_fds=True,
+                start_new_session=True,
+                cwd=app.root_path,
+                env=worker_env,
+            )
+        except subprocess.TimeoutExpired:
+            return _empty_metadata("Detailed metadata parsing exceeded its time limit")
+        except OSError:
+            return _empty_metadata("Detailed metadata parser could not be started")
 
-    try:
-        payload = json.loads(completed.stdout)
-    except (TypeError, ValueError):
-        payload = None
+        if len(completed.stdout.encode("utf-8")) > METADATA_OUTPUT_LIMIT_BYTES:
+            return _empty_metadata("Detailed metadata output exceeded its limit")
+        try:
+            payload = json.loads(completed.stdout)
+        except (TypeError, ValueError):
+            payload = None
 
-    if completed.returncode == 0 and payload and payload.get("ok"):
-        return payload["metadata"]
+        if (
+            completed.returncode == 0
+            and isinstance(payload, dict)
+            and payload.get("ok") is True
+            and isinstance(payload.get("metadata"), dict)
+        ):
+            return payload["metadata"]
 
-    message = payload.get("error") if isinstance(payload, dict) else None
-    if not message:
-        message = "Detailed metadata parsing exceeded a resource limit or failed"
-    return _empty_metadata(message)
+        message = payload.get("error") if isinstance(payload, dict) else None
+        if not message:
+            message = "Detailed metadata parsing exceeded a resource limit or failed"
+        return _empty_metadata(message)
+    finally:
+        METADATA_WORKER_SEMAPHORE.release()
 
 
 @app.after_request
@@ -208,10 +224,10 @@ def security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; "
-        "style-src 'self' 'unsafe-inline'; script-src 'self'; "
-        "connect-src 'self' blob:; worker-src 'self' blob:; "
-        "object-src 'none'; frame-src 'none'; base-uri 'self'; "
-        "form-action 'self'; frame-ancestors 'none'"
+        "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; "
+        "connect-src 'self' blob: data:; worker-src 'self' blob:; "
+        "object-src 'none'; frame-src 'none'; base-uri 'none'; "
+        "form-action 'none'; frame-ancestors 'none'"
     )
     return response
 

@@ -3,7 +3,8 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "test:browser": "node tests/browser_test.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -11,5 +12,8 @@
   "dependencies": {
     "esbuild": "0.25.5",
     "molstar": "5.13.1"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
   }
 }

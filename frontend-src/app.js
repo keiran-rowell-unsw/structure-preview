@@ -169,7 +169,14 @@ async function initViewer() {
   });
   // Mol* formats structure-controlled hover labels as HTML. Disable the
   // default providers so untrusted PDB/mmCIF text never reaches that sink.
-  state.viewer.plugin.managers.lociLabels.clearProviders();
+  const labelManager = state.viewer.plugin.managers.lociLabels;
+  labelManager.clearProviders();
+  labelManager.addProvider = () => {};
+  Object.defineProperty(elements.viewer, 'structurePreviewLabelProviderCount', {
+    configurable: false,
+    get: () => labelManager.providers.length
+  });
+  elements.viewer.dataset.structureLabels = 'disabled';
   state.viewer.plugin.managers.dragAndDrop.addHandler(
     'structure-preview-disabled',
     async () => true

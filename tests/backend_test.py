@@ -89,7 +89,13 @@ def test_list_hides_dot_and_unsupported_entries(client, files):
     assert data["large_file_warning_bytes"] == 500 * 1024 * 1024
     assert response.headers["Cache-Control"] == "no-store"
     assert response.headers["X-Content-Type-Options"] == "nosniff"
-    assert "default-src 'self'" in response.headers["Content-Security-Policy"]
+    csp = response.headers["Content-Security-Policy"]
+    assert "default-src 'self'" in csp
+    assert "script-src 'self' 'unsafe-eval'" in csp
+    assert "connect-src 'self' blob: data:" in csp
+    assert "base-uri 'none'" in csp
+    assert "form-action 'none'" in csp
+    assert "frame-ancestors 'none'" in csp
 
 
 def test_browsing_is_not_confined_to_default_directory(client, files):
@@ -148,6 +154,7 @@ def test_file_streaming_and_unsupported_format(client, files):
     assert response.status_code == 200
     assert response.data.startswith(b"HEADER")
     assert response.mimetype == "chemical/x-pdb"
+    assert response.headers["Content-Disposition"].startswith("attachment;")
 
     response = client.get("/api/file", query_string={"path": str(files / "notes.txt")})
     assert response.status_code == 415
@@ -195,6 +202,35 @@ def test_index_and_static_cache_policy(client):
     versioned = client.get("/static/app.css", query_string={"v": backend._asset_version()})
     assert versioned.status_code == 200
     assert versioned.headers["Cache-Control"] == "private, max-age=31536000, immutable"
+
+
+def test_cif_identifier_and_worker_output_are_bounded(client, files):
+    long_chain = "A" * 1000000
+    path = files / "long-chain.cif"
+    path.write_text(
+        "data_long\n"
+        "_atom_site.auth_asym_id '" + long_chain + "'\n"
+        "_atom_site.auth_seq_id 1\n"
+        "_atom_site.pdbx_PDB_model_num 1\n"
+    )
+    response = client.get("/api/metadata", query_string={"path": str(path)})
+    assert response.status_code == 200
+    data = response.get_json()
+    assert len(data["chains"]) == 1
+    assert len(data["chains"][0]) <= 129
+    assert len(response.data) < backend.METADATA_OUTPUT_LIMIT_BYTES
+
+
+def test_metadata_worker_timeout_is_nonfatal(client, files, monkeypatch):
+    def timeout(*_args, **_kwargs):
+        raise backend.subprocess.TimeoutExpired(["metadata_worker"], 1)
+
+    monkeypatch.setattr(backend.subprocess, "run", timeout)
+    response = client.get("/api/metadata", query_string={"path": str(files / "visible.pdb")})
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["title"] is None
+    assert "time limit" in data["metadata_note"]
 
 
 def test_large_file_warning_metadata(client, files, monkeypatch):

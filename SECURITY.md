@@ -9,10 +9,10 @@ Structure Preview runs inside each authenticated user's Open OnDemand PUN. It de
 PDB, mmCIF, CIF, and BinaryCIF contents are treated as untrusted.
 
 - Application text is inserted into the DOM with `textContent`, never application `innerHTML`.
-- Mol*'s default loci-label providers are disabled because Mol* formats structure-controlled hover labels as HTML.
+- Mol*'s default loci-label providers are cleared and further provider registration is blocked because Mol* formats structure-controlled hover labels as HTML.
 - Drag-and-drop loading is disabled so files cannot bypass the app's validation and large-file confirmation flow.
 - Raw structure responses use explicit chemical MIME types, `Content-Disposition: attachment`, and `X-Content-Type-Options: nosniff`.
-- Detailed text metadata is parsed in a separate process with CPU, wall-clock, address-space, file-descriptor, and core-dump limits.
+- Detailed text metadata is parsed in a separate process with CPU, wall-clock, address-space, file-descriptor, core-dump, identifier-length, chain-count, and output-size limits.
 - BinaryCIF metadata is parsed only by Mol* in the browser.
 
 ## Content Security Policy
@@ -24,17 +24,17 @@ default-src 'self';
 img-src 'self' data: blob:;
 font-src 'self' data:;
 style-src 'self' 'unsafe-inline';
-script-src 'self';
-connect-src 'self' blob:;
+script-src 'self' 'unsafe-eval';
+connect-src 'self' blob: data:;
 worker-src 'self' blob:;
 object-src 'none';
 frame-src 'none';
-base-uri 'self';
-form-action 'self';
+base-uri 'none';
+form-action 'none';
 frame-ancestors 'none'
 ```
 
-Mol* requires inline styles, so `style-src 'unsafe-inline'` remains. Inline scripts, external scripts, `eval`, plugins, external forms, and framing are prohibited.
+Mol* requires inline styles, dynamic code generation, and a bundled data-URI WebAssembly fetch, so `style-src 'unsafe-inline'`, `script-src 'unsafe-eval'`, and `connect-src data:` remain. Inline scripts, external scripts, plugins, external forms, and framing are prohibited. Structure-derived Mol* HTML labels are disabled rather than relying on CSP to sanitize them.
 
 ## Shared deployment
 

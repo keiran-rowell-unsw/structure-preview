@@ -5,7 +5,8 @@ from pathlib import Path
 
 UNKNOWN = {"", ".", "?"}
 MAX_TEXT_LENGTH = 4096
-MAX_CHAINS = 4096
+MAX_IDENTIFIER_LENGTH = 128
+MAX_CHAINS = 512
 
 
 def _as_list(value):
@@ -44,8 +45,27 @@ def _column_value(column, index):
     return _clean(column[index])
 
 
-def _preferred_value(primary, fallback, index, default=None):
-    return _column_value(primary, index) or _column_value(fallback, index) or default
+def _bounded_identifier(value, default=None):
+    value = _clean(value) if value is not None else None
+    if value is None:
+        value = default
+    if value is None or len(value) <= MAX_IDENTIFIER_LENGTH:
+        return value
+    return value[:MAX_IDENTIFIER_LENGTH] + "…"
+
+
+def _column_identifier(column, index, default=None):
+    if index >= len(column):
+        return default
+    return _bounded_identifier(column[index], default)
+
+
+def _preferred_identifier(primary, fallback, index, default=None):
+    return (
+        _column_identifier(primary, index)
+        or _column_identifier(fallback, index)
+        or default
+    )
 
 
 def pdb_metadata(path):
@@ -114,23 +134,23 @@ def cif_metadata(path):
     models = set()
     residues = set()
     for index in range(atom_count):
-        chain = _preferred_value(auth_chains, label_chains, index, "_")
-        seq = _preferred_value(auth_seq, label_seq, index, str(index))
-        ins = _column_value(ins_col, index) or ""
-        model = _column_value(model_col, index) or "1"
+        chain = _preferred_identifier(auth_chains, label_chains, index, "_")
+        seq = _preferred_identifier(auth_seq, label_seq, index, str(index))
+        ins = _column_identifier(ins_col, index, "")
+        model = _column_identifier(model_col, index, "1")
         if len(chains) < MAX_CHAINS:
             chains.add(chain)
         models.add(model)
         residues.add((chain, seq, ins))
 
-    qa_metric_names = [
-        str(value).strip().lower() for value in _as_list(data.get("_ma_qa_metric.name"))
-    ]
-    modelcif_plddt = any("plddt" in name for name in qa_metric_names)
-    b_iso_values = [
-        str(value).strip() for value in _as_list(data.get("_atom_site.B_iso_or_equiv"))
-    ]
-    b_iso = any(value not in UNKNOWN for value in b_iso_values)
+    modelcif_plddt = any(
+        "plddt" in str(value)[:MAX_IDENTIFIER_LENGTH].lower()
+        for value in _as_list(data.get("_ma_qa_metric.name"))
+    )
+    b_iso = any(
+        _clean(value) is not None
+        for value in _as_list(data.get("_atom_site.B_iso_or_equiv"))
+    )
     if modelcif_plddt:
         plddt_source = "ModelCIF pLDDT quality assessment"
     elif b_iso:

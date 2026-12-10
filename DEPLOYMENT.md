@@ -40,6 +40,12 @@ sudo rsync -a --delete \
   --exclude '.git' \
   --exclude '.venv*' \
   --exclude 'node_modules' \
+  --exclude 'frontend-src' \
+  --exclude 'tests' \
+  --exclude 'package.json' \
+  --exclude 'package-lock.json' \
+  --exclude 'build.mjs' \
+  --exclude 'requirements-dev.txt' \
   --exclude '.pytest_cache' \
   --exclude '__pycache__' \
   ./ "$release/"
@@ -92,7 +98,7 @@ STRUCTURE_PREVIEW_METADATA_CPU_SECONDS=10
 STRUCTURE_PREVIEW_METADATA_MEMORY_MB=2048
 ```
 
-The 2048 MiB address-space ceiling includes the virtual address space reserved while importing Biopython and NumPy; it is not an expected resident-memory usage. Lower values must be validated with real CIF files on the deployment host.
+The 2048 MiB address-space ceiling includes the virtual address space reserved while importing Biopython and NumPy; it is not an expected resident-memory usage. Lower values must be validated with real CIF files on the deployment host. The app permits only one metadata worker at a time per Passenger process, but multiple Passenger processes can each run one worker. Use site-level Passenger limits or cgroups when a hard aggregate memory ceiling is required.
 
 ## Verification
 

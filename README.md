@@ -12,6 +12,7 @@ The interface is intentionally similar to an OS image preview: choose a structur
 - Supports `.pdb`, `.cif`, `.mmcif`, and `.bcif` (uncompressed only).
 - Uses Mol* defaults and applies its pLDDT confidence theme when ModelCIF quality data or B-factor values are available.
 - Shows size, modification time, title, method, chains, residues, and models where parseable.
+- Displays model 1 for multi-model files and labels it as “Displaying model 1 of N”.
 - Warns before loading files of 500 MiB or larger.
 - Uses local browser assets and does not require external network access at runtime.
 - Accepts direct `?file=/absolute/path/model.pdb` links from jobs, reports, emails, or bookmarks.
@@ -26,7 +27,7 @@ Direct file-path loading is the primary workflow. Other OOD apps, completed-job 
 /pun/sys/structure-preview/?file=/srv/scratch/USER/results/model.pdb
 ```
 
-The app resolves the file, loads its parent directory, previews it, and uses sibling structure files for left/right navigation. A user can also paste either a structure path or a directory path into the location field. The compact directory list is only a fallback for finding a file; it does not attempt to replace OOD Files operations such as upload, rename, or delete.
+The app resolves and previews the file, then attempts to list its parent directory for sibling navigation. A readable file still loads when it is hidden or its parent directory cannot be listed. A user can also paste either a structure path or a directory path into the location field. The compact directory list is only a fallback for finding a file; it does not attempt to replace OOD Files operations such as upload, rename, or delete.
 
 Open OnDemand 4.2.5 does not let an ordinary Passenger app register a file handler or receive the current selection from the Dashboard Files app. Adding an action inside OOD Files would require site-level Dashboard configuration, so this app intentionally does not depend on that integration.
 
@@ -68,7 +69,12 @@ BinaryCIF files are previewed by Mol*, but detailed server-side BinaryCIF metada
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest -q
 .venv/bin/pip check
+npm ci
+npx playwright install chromium
+npm run test:browser
 ```
+
+The browser test covers the primary direct-file workflow, a hidden readable file in a non-listable directory, CSP compatibility, and hostile structure metadata that attempts HTML/CSS injection.
 
 ## Rebuilding the local Mol* bundle
 
