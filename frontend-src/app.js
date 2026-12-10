@@ -135,6 +135,7 @@ function navigateFile(delta) {
 async function initViewer() {
   state.viewer = await Viewer.create(elements.viewer, {
     extensions: ['ma-quality-assessment'],
+    layoutIsExpanded: false,
     layoutShowControls: false, layoutShowSequence: false, layoutShowLog: false,
     layoutShowLeftPanel: false, layoutShowRemoteState: false,
     viewportShowExpand: false, viewportShowToggleFullscreen: false,
