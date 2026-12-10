@@ -53,6 +53,12 @@ function setBusy(busy, text = 'Loading structure…') {
   for (const button of [elements.previous, elements.next, elements.clear]) button.disabled = busy;
 }
 function basename(path) { return path ? path.split('/').filter(Boolean).pop() || '/' : ''; }
+function dirname(path) {
+  if (!path || path === '/') return '/';
+  const clean = path.replace(/\/+$/, '');
+  const index = clean.lastIndexOf('/');
+  return index <= 0 ? '/' : clean.slice(0, index);
+}
 function formatBytes(bytes) {
   if (bytes === null || bytes === undefined) return '—';
   const units = ['B', 'KiB', 'MiB', 'GiB']; let value = Number(bytes); let unit = 0;
@@ -211,13 +217,18 @@ function wireEvents() {
 
 async function start() {
   const stored = readStored();
+  const launch = new URLSearchParams(window.location.search);
+  const launchFile = launch.get('file') || '';
+  const launchDirectory = launch.get('path') || (launchFile ? dirname(launchFile) : '');
   wireEvents();
   try {
     setBusy(true, 'Starting Mol*…'); await initViewer();
-    await browse(stored.cwd || '', true);
+    await browse(launchDirectory || stored.cwd || '', true);
     setBusy(false);
-    const restored = state.files.find(file => file.path === stored.selected);
-    if (restored) await selectFile(restored, true);
+    const selectedPath = launchFile || stored.selected;
+    const restored = state.files.find(file => file.path === selectedPath);
+    if (restored) await selectFile(restored, !launchFile);
+    else if (launchFile) showError(`The requested structure is not present or readable: ${launchFile}`);
   } catch (error) { showError(error.message); }
   finally { setBusy(false); }
 }

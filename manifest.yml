@@ -1,6 +1,6 @@
 ---
 name: Structure Preview
-category: Interactive Apps
+category: Files
 subcategory: Biology
 role: passenger
 description: Browse and preview local PDB, mmCIF, and BinaryCIF structure files.

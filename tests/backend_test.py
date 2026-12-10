@@ -154,7 +154,8 @@ def test_health_reports_runtime(client):
 def test_index_and_static_cache_policy(client):
     index = client.get("/", environ_overrides={"SCRIPT_NAME": "/pun/dev/structure-preview"})
     assert index.status_code == 200
-    assert b"static/app.js" in index.data
+    assert b'src="/pun/dev/structure-preview/static/app.js"' in index.data
+    assert b'href="/pun/dev/structure-preview/static/app.css"' in index.data
     assert index.headers["Cache-Control"] == "no-store"
 
     static = client.get("/static/app.css")

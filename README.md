@@ -14,6 +14,36 @@ The interface is intentionally similar to an OS image preview: choose a structur
 - Shows size, modification time, title, method, chains, residues, and models where parseable.
 - Warns before loading files of 500 MiB or larger.
 - Uses local browser assets and does not require external network access at runtime.
+- Accepts `?file=/absolute/path/model.pdb` links from the OOD Files integration.
+
+## OOD Files integration
+
+Open OnDemand 4.2.5 does not expose a supported Passenger-app registration API for file-type handlers. This repository therefore includes a small Dashboard customization at:
+
+```text
+ood-integration/structure-preview-file-action.js
+```
+
+It adds **Preview structure** to the Actions menu for `.pdb`, `.cif`, `.mmcif`, and `.bcif` files in the normal OOD Files browser. The action opens Structure Preview in a separate tab with the selected file loaded. It only appears for the local POSIX (`fs`) browser, because the Passenger app cannot directly read remote-file-provider paths.
+
+Site administrator installation:
+
+```bash
+sudo install -m 0644 \
+  ood-integration/structure-preview-file-action.js \
+  /var/www/ood/public/structure-preview-file-action.js
+```
+
+Add the file to `/etc/ood/config/ondemand.d/ondemand.yml` while preserving any existing entries:
+
+```yaml
+custom_javascript_files:
+  - structure-preview-file-action.js
+```
+
+The integration defaults to the system app URL `/pun/sys/structure-preview/`. For temporary sandbox testing, change `STRUCTURE_PREVIEW_URL` in the integration file to `/pun/dev/structure-preview/`. Restart the user PUN after changing Dashboard configuration; site policy may also require an Apache reload.
+
+This Dashboard customization uses the OOD 4.2.5 Files DataTable DOM/API and should be regression-tested when OOD is upgraded.
 
 ## Open OnDemand installation
 
@@ -43,6 +73,8 @@ All URLs are generated or resolved relative to the OOD mount prefix, so the app 
 - `GET api/file?path=/absolute/structure.pdb`
 - `GET api/metadata?path=/absolute/structure.pdb`
 - `GET api/health`
+- `GET /?file=/absolute/structure.pdb` — open a selected file from OOD Files
+- `GET /?path=/absolute/directory` — open a directory in the preview browser
 
 BinaryCIF files are previewed by Mol*, but detailed server-side BinaryCIF metadata is not parsed. To protect the Passenger process from very large parser allocations, detailed metadata parsing is skipped for files of 100 MiB or larger; the separate load confirmation remains at 500 MiB.
 

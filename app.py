@@ -6,7 +6,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from flask import Flask, jsonify, request, send_file, url_for
+from flask import Flask, jsonify, render_template, request, send_file, url_for
 
 try:
     from Bio.PDB.MMCIF2Dict import MMCIF2Dict
@@ -376,14 +376,7 @@ def health():
 
 @app.route("/", methods=["GET"])
 def index():
-    index_path = Path(app.root_path) / "static" / "index.html"
-    if index_path.is_file():
-        return send_file(str(index_path))
-    return jsonify({
-        "name": "Structure Preview",
-        "list_url": url_for("list_directory"),
-        "default_directory": _path_string(_default_directory()),
-    })
+    return render_template("index.html")
 
 
 if __name__ == "__main__":
