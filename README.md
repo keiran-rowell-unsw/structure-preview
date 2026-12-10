@@ -16,34 +16,17 @@ The interface is intentionally similar to an OS image preview: choose a structur
 - Uses local browser assets and does not require external network access at runtime.
 - Accepts `?file=/absolute/path/model.pdb` links from the OOD Files integration.
 
-## OOD Files integration
+## Direct file links
 
-Open OnDemand 4.2.5 does not expose a supported Passenger-app registration API for file-type handlers. This repository therefore includes a small Dashboard customization at:
+Direct file-path loading is the primary workflow. Other OOD apps, completed-job pages, reports, emails, and bookmarks can link straight to a structure:
 
 ```text
-ood-integration/structure-preview-file-action.js
+/pun/sys/structure-preview/?file=/srv/scratch/USER/results/model.pdb
 ```
 
-It adds **Preview structure** to the Actions menu for `.pdb`, `.cif`, `.mmcif`, and `.bcif` files in the normal OOD Files browser. The action opens Structure Preview in a separate tab with the selected file loaded. It only appears for the local POSIX (`fs`) browser, because the Passenger app cannot directly read remote-file-provider paths.
+The app resolves the file, loads its parent directory, previews it, and uses sibling structure files for left/right navigation. A user can also paste either a structure path or a directory path into the location field. The compact directory list is only a fallback for finding a file; it does not attempt to replace OOD Files operations such as upload, rename, or delete.
 
-Site administrator installation:
-
-```bash
-sudo install -m 0644 \
-  ood-integration/structure-preview-file-action.js \
-  /var/www/ood/public/structure-preview-file-action.js
-```
-
-Add the file to `/etc/ood/config/ondemand.d/ondemand.yml` while preserving any existing entries:
-
-```yaml
-custom_javascript_files:
-  - structure-preview-file-action.js
-```
-
-The integration defaults to the system app URL `/pun/sys/structure-preview/`. For temporary sandbox testing, change `STRUCTURE_PREVIEW_URL` in the integration file to `/pun/dev/structure-preview/`. Restart the user PUN after changing Dashboard configuration; site policy may also require an Apache reload.
-
-This Dashboard customization uses the OOD 4.2.5 Files DataTable DOM/API and should be regression-tested when OOD is upgraded.
+Open OnDemand 4.2.5 does not let an ordinary Passenger app register a file handler or receive the current selection from the Dashboard Files app. Adding an action inside OOD Files would require site-level Dashboard configuration, so this app intentionally does not depend on that integration.
 
 ## Open OnDemand installation
 

@@ -3,4 +3,4 @@ name: Structure Preview
 category: Files
 subcategory: Biology
 role: passenger
-description: Browse and preview local PDB, mmCIF, and BinaryCIF structure files.
+description: Preview a PDB, mmCIF, or BinaryCIF file from a direct path or compact folder list.

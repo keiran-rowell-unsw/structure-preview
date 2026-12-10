@@ -158,12 +158,12 @@ async function loadStructure(path, metadata) {
   await plugin.managers.camera.reset();
 }
 
-async function selectFile(file, restoring = false) {
+async function selectFile(file, restoring = false, providedMetadata = null) {
   if (state.loading || file.readable === false) return;
   state.selected = file.path; renderBrowser(); saveStored(); showError();
   setBusy(true, 'Reading metadata…');
   try {
-    const metadata = await getJson('metadata', { path: file.path });
+    const metadata = providedMetadata || await getJson('metadata', { path: file.path });
     renderMetadata(metadata);
     const large = metadata.large_file || Number(metadata.size) >= LARGE_BYTES;
     if (large && restoring) {
@@ -177,6 +177,33 @@ async function selectFile(file, restoring = false) {
     elements.subtitle.textContent = metadata.title || metadata.path;
   } catch (error) { showError(error.message); }
   finally { setBusy(false); updateNavigation(); }
+}
+
+async function openFilePath(path, restoring = false) {
+  showError();
+  setBusy(true, 'Finding structure…');
+  try {
+    const metadata = await getJson('metadata', { path });
+    await browse(dirname(metadata.path), true);
+    const file = state.files.find(item => item.path === metadata.path);
+    if (!file) throw new Error(`The structure is not present in its parent folder: ${metadata.path}`);
+    setBusy(false);
+    await selectFile(file, restoring, metadata);
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function looksLikeStructurePath(path) {
+  return /\.(pdb|cif|mmcif|bcif)$/i.test(path);
+}
+
+function openLocation(path) {
+  const value = String(path || '').trim();
+  if (looksLikeStructurePath(value)) return openFilePath(value, false);
+  return browse(value);
 }
 
 function renderMetadata(metadata) {
@@ -202,7 +229,7 @@ async function clearStructures() {
 }
 
 function wireEvents() {
-  elements.path.addEventListener('keydown', event => { if (event.key === 'Enter') browse(elements.path.value.trim()); });
+  elements.path.addEventListener('keydown', event => { if (event.key === 'Enter') openLocation(elements.path.value); });
   elements.up.addEventListener('click', () => state.parent && browse(state.parent));
   elements.refresh.addEventListener('click', () => browse(state.cwd, false));
   elements.back.addEventListener('click', () => { if (state.historyIndex > 0) browse(state.history[--state.historyIndex], false); });
@@ -223,12 +250,14 @@ async function start() {
   wireEvents();
   try {
     setBusy(true, 'Starting Mol*…'); await initViewer();
-    await browse(launchDirectory || stored.cwd || '', true);
-    setBusy(false);
-    const selectedPath = launchFile || stored.selected;
-    const restored = state.files.find(file => file.path === selectedPath);
-    if (restored) await selectFile(restored, !launchFile);
-    else if (launchFile) showError(`The requested structure is not present or readable: ${launchFile}`);
+    if (launchFile) {
+      await openFilePath(launchFile, false);
+    } else {
+      await browse(launchDirectory || stored.cwd || '', true);
+      setBusy(false);
+      const restored = state.files.find(file => file.path === stored.selected);
+      if (restored) await selectFile(restored, true);
+    }
   } catch (error) { showError(error.message); }
   finally { setBusy(false); }
 }
