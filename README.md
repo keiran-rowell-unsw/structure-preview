@@ -8,7 +8,7 @@ The interface is intentionally similar to an OS image preview: choose a structur
 
 - Starts in `/srv/scratch/$USER`.
 - Can browse any filesystem path readable by the logged-in PUN user.
-- Hides dot-prefixed files and directories.
+- Hides dot-prefixed files and directories and lists at most 100 entries per page.
 - Supports `.pdb`, `.cif`, `.mmcif`, and `.bcif` (uncompressed only).
 - Uses Mol* defaults and applies its pLDDT confidence theme when ModelCIF quality data or B-factor values are available.
 - Shows size, modification time, title, method, chains, residues, and models where parseable.
@@ -33,7 +33,7 @@ Open OnDemand 4.2.5 does not let an ordinary Passenger app register a file handl
 
 ## Open OnDemand installation
 
-This repository is an OOD Passenger app (`role: passenger`). Python 3.12 is preferred for shared deployment; the current Rocky 8 Python 3.6 runtime remains tested as a legacy option. From the app directory:
+This repository is an OOD Passenger app (`role: passenger`) requiring Python 3.12. From the app directory:
 
 ```bash
 python3.12 -m venv .venv
@@ -54,7 +54,7 @@ api/health
 
 All URLs are generated or resolved relative to the OOD mount prefix, so the app works under both `/pun/dev/structure-preview/` and `/pun/sys/structure-preview/`.
 
-- `GET api/list?path=/absolute/directory`
+- `GET api/list?path=/absolute/directory&offset=0` — returns up to 100 entries and an opaque `next_cursor` for the next page
 - `GET api/file?path=/absolute/structure.pdb`
 - `GET api/metadata?path=/absolute/structure.pdb`
 - `GET api/health`
@@ -85,4 +85,8 @@ npm ci
 npm run build
 ```
 
-The build emits third-party legal notices alongside the JavaScript and CSS bundles.
+The build emits third-party legal notices alongside the JavaScript and CSS bundles. The unused Mol* MP4/H.264 encoder is replaced with a local disabled stub and is not included in the browser bundle.
+
+## License
+
+Structure Preview is released under the [MIT License](LICENSE).

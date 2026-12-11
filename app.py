@@ -1,7 +1,10 @@
 """Flask backend for the Open OnDemand Structure Preview application."""
 from __future__ import absolute_import
 
+import base64
+import binascii
 import getpass
+import heapq
 import json
 import logging
 import os
@@ -18,6 +21,8 @@ SUPPORTED_EXTENSIONS = {".pdb", ".cif", ".mmcif", ".bcif"}
 LARGE_FILE_BYTES = 500 * 1024 * 1024
 METADATA_PARSE_LIMIT_BYTES = 100 * 1024 * 1024
 METADATA_OUTPUT_LIMIT_BYTES = 256 * 1024
+DIRECTORY_PAGE_SIZE = 100
+MAX_DIRECTORY_CURSOR_BYTES = 4096
 METADATA_WORKER_SEMAPHORE = threading.BoundedSemaphore(1)
 
 MIME_TYPES = {
@@ -27,7 +32,9 @@ MIME_TYPES = {
     ".bcif": "application/octet-stream",
 }
 
-logging.basicConfig(level=os.environ.get("STRUCTURE_PREVIEW_LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
+_requested_log_level = os.environ.get("STRUCTURE_PREVIEW_LOG_LEVEL", "INFO").upper()
+_log_level = getattr(logging, _requested_log_level, logging.INFO)
+logging.basicConfig(level=_log_level, format="%(asctime)s %(levelname)s %(message)s")
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.config["JSON_SORT_KEYS"] = False
@@ -108,12 +115,41 @@ def _path_string(path):
     return str(path)
 
 
-def _directory_sort_key(path):
+def _directory_offset(value):
     try:
-        directory_rank = 0 if path.is_dir() else 1
-    except OSError:
-        directory_rank = 2
-    return (directory_rank, path.name.casefold(), path.name)
+        offset = int(value or 0)
+    except (TypeError, ValueError):
+        raise APIError("Directory offset must be an integer", 400)
+    if offset < 0:
+        raise APIError("Directory offset is outside the supported range", 400)
+    return offset
+
+
+def _encode_directory_cursor(sort_key):
+    payload = json.dumps(sort_key, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+def _decode_directory_cursor(value):
+    if not value:
+        return None
+    if len(value) > MAX_DIRECTORY_CURSOR_BYTES:
+        raise APIError("Directory cursor is invalid", 400)
+    try:
+        padding = "=" * (-len(value) % 4)
+        decoded = base64.urlsafe_b64decode((value + padding).encode("ascii"))
+        sort_key = json.loads(decoded.decode("ascii"))
+    except (binascii.Error, TypeError, ValueError, UnicodeError):
+        raise APIError("Directory cursor is invalid", 400)
+    if (
+        not isinstance(sort_key, list)
+        or len(sort_key) != 3
+        or sort_key[0] not in (0, 1, 2)
+        or not isinstance(sort_key[1], str)
+        or not isinstance(sort_key[2], str)
+    ):
+        raise APIError("Directory cursor is invalid", 400)
+    return tuple(sort_key)
 
 
 def _list_item(path):
@@ -131,6 +167,8 @@ def _list_item(path):
             item["url"] = url_for("list_directory", path=_path_string(resolved))
         else:
             item["format"] = _format_for(resolved)
+            if item["format"] is None:
+                return None
             item.update(_file_facts(resolved))
             item["file_url"] = url_for("stream_structure", path=_path_string(resolved))
             item["metadata_url"] = url_for("structure_metadata", path=_path_string(resolved))
@@ -225,7 +263,7 @@ def security_headers(response):
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; "
         "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; "
-        "connect-src 'self' blob: data:; worker-src 'self' blob:; "
+        "connect-src 'self' blob:; worker-src 'self' blob:; "
         "object-src 'none'; frame-src 'none'; base-uri 'none'; "
         "form-action 'none'; frame-ancestors 'none'"
     )
@@ -260,30 +298,53 @@ def internal_error(error):
 def list_directory():
     directory = _requested_path(request.args.get("path"))
     _check_readable(directory, directory=True)
-    entries = []
+    offset = _directory_offset(request.args.get("offset"))
+    after_key = _decode_directory_cursor(request.args.get("cursor"))
+
+    def eligible_children():
+        with os.scandir(str(directory)) as children:
+            for child in children:
+                if child.name.startswith("."):
+                    continue
+                try:
+                    is_dir = child.is_dir(follow_symlinks=True)
+                    if not is_dir and Path(child.name).suffix.lower() not in SUPPORTED_EXTENSIONS:
+                        continue
+                except OSError:
+                    continue
+                sort_key = (0 if is_dir else 1, child.name.casefold(), child.name)
+                if after_key is None or sort_key > after_key:
+                    yield sort_key, Path(child.path)
+
     try:
-        children = list(directory.iterdir())
+        selected = heapq.nsmallest(
+            DIRECTORY_PAGE_SIZE + 1,
+            eligible_children(),
+            key=lambda candidate: candidate[0],
+        )
     except OSError:
         raise APIError("Unable to list directory", 403)
 
-    children.sort(key=_directory_sort_key)
-    for child in children:
-        if child.name.startswith("."):
-            continue
-        try:
-            if not child.is_dir() and child.suffix.lower() not in SUPPORTED_EXTENSIONS:
-                continue
-        except OSError:
-            continue
-        item = _list_item(child)
-        if item is not None:
-            entries.append(item)
-
+    page_candidates = selected[:DIRECTORY_PAGE_SIZE]
+    entries = [
+        item for item in (_list_item(path) for _sort_key, path in page_candidates)
+        if item is not None
+    ]
+    has_more = len(selected) > DIRECTORY_PAGE_SIZE
+    next_cursor = (
+        _encode_directory_cursor(page_candidates[-1][0])
+        if has_more and page_candidates else None
+    )
     parent = directory.parent.resolve()
     return jsonify({
         "path": _path_string(directory),
         "parent": None if parent == directory else _path_string(parent),
         "entries": entries,
+        "offset": offset,
+        "limit": DIRECTORY_PAGE_SIZE,
+        "has_previous": after_key is not None,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
         "supported_formats": sorted(ext[1:] for ext in SUPPORTED_EXTENSIONS),
         "large_file_warning_bytes": LARGE_FILE_BYTES,
     })

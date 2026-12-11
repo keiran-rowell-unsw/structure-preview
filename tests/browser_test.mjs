@@ -129,6 +129,21 @@ try {
 
   const listResponse = await fetch(`http://127.0.0.1:${port}/api/list?path=${encodeURIComponent(fixtureDir)}`);
   assert.equal(listResponse.status, 403);
+
+  // When the hidden direct file is not in a full 100-entry listing, the UI
+  // inserts it without allowing the browser page to grow to 101 rows.
+  await page.close();
+  await chmod(fixtureDir, 0o700);
+  await Promise.all(Array.from({ length: 100 }, (_, index) => writeFile(
+    path.join(fixtureDir, `model-${String(index).padStart(3, '0')}.pdb`),
+    'ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 90.00           C\n'
+  )));
+  const pagedPage = await browser.newPage();
+  await pagedPage.goto(url.toString(), { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await pagedPage.locator('#busy').waitFor({ state: 'hidden', timeout: 60000 });
+  assert.equal(await pagedPage.locator('#rows .file-row').count(), 100);
+  assert.equal(await pagedPage.locator('#rows .file-row.selected').count(), 1);
+  await pagedPage.close();
 } finally {
   if (browser) await browser.close();
   if (server.exitCode === null && server.signalCode === null) {

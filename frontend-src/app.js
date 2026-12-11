@@ -6,7 +6,9 @@ import './app.css';
 const $ = (id) => document.getElementById(id);
 const elements = {
   browser: $('browser'), path: $('path'), rows: $('rows'), empty: $('empty'),
-  back: $('back'), up: $('up'), refresh: $('refresh'), previous: $('previous'), next: $('next'),
+  back: $('back'), up: $('up'), refresh: $('refresh'),
+  pagePrevious: $('pagePrevious'), pageNext: $('pageNext'), pageStatus: $('pageStatus'),
+  previous: $('previous'), next: $('next'),
   clear: $('clear'), title: $('title'), subtitle: $('subtitle'),
   metadata: $('metadata'), viewer: $('viewer'), busy: $('busy'), error: $('error')
 };
@@ -14,6 +16,8 @@ const STORE_KEY = 'structure-preview-state-v1';
 const LARGE_BYTES = 500 * 1024 * 1024;
 const state = {
   cwd: '', parent: null, dirs: [], files: [], selected: '', history: [], historyIndex: -1,
+  listOffset: 0, listLimit: 100, listHasMore: false,
+  listCursor: '', listNextCursor: '', listCursorHistory: [],
   viewer: null, loading: false, browseGeneration: 0
 };
 
@@ -56,6 +60,8 @@ function setBusy(busy, text = 'Loading structure…') {
   elements.refresh.disabled = busy;
   elements.back.disabled = busy || state.historyIndex <= 0;
   elements.up.disabled = busy || !state.parent;
+  elements.pagePrevious.disabled = busy || state.listCursorHistory.length === 0;
+  elements.pageNext.disabled = busy || !state.listHasMore;
   for (const button of [elements.previous, elements.next, elements.clear]) button.disabled = busy;
   elements.rows.querySelectorAll('.file-row').forEach(button => {
     button.disabled = busy || button.dataset.readable === 'false';
@@ -85,17 +91,25 @@ function normalizeListing(data) {
   const entries = Array.isArray(data.entries) ? data.entries : [];
   const dirs = data.dirs || entries.filter(e => e.type === 'directory' || e.is_dir);
   const files = data.files || entries.filter(e => e.type === 'file' || (!e.is_dir && e.type !== 'directory'));
-  return { cwd: data.cwd || data.path || '', parent: data.parent ?? null, dirs, files };
+  return {
+    cwd: data.cwd || data.path || '', parent: data.parent ?? null, dirs, files,
+    offset: Number(data.offset) || 0, limit: Number(data.limit) || 100,
+    hasMore: Boolean(data.has_more), nextCursor: data.next_cursor || ''
+  };
 }
 
-async function browse(path, addHistory = true, showErrors = true) {
+async function browse(path, addHistory = true, showErrors = true, cursor = '', offset = 0) {
   const generation = ++state.browseGeneration;
   if (showErrors) showError();
   elements.rows.setAttribute('aria-busy', 'true');
   try {
-    const listing = normalizeListing(await getJson('list', { path }));
+    const listing = normalizeListing(await getJson('list', { path, cursor, offset }));
     if (generation !== state.browseGeneration) return false;
+    const directoryChanged = state.cwd !== listing.cwd;
     state.cwd = listing.cwd; state.parent = listing.parent; state.dirs = listing.dirs; state.files = listing.files;
+    state.listOffset = listing.offset; state.listLimit = listing.limit; state.listHasMore = listing.hasMore;
+    state.listCursor = cursor; state.listNextCursor = listing.nextCursor;
+    if (directoryChanged || addHistory) state.listCursorHistory = [];
     if (addHistory && state.history[state.historyIndex] !== state.cwd) {
       state.history = state.history.slice(0, state.historyIndex + 1);
       state.history.push(state.cwd); state.historyIndex = state.history.length - 1;
@@ -114,6 +128,12 @@ function renderBrowser() {
   elements.path.value = state.cwd;
   elements.back.disabled = state.loading || state.historyIndex <= 0;
   elements.up.disabled = state.loading || !state.parent;
+  elements.pagePrevious.disabled = state.loading || state.listCursorHistory.length === 0;
+  elements.pageNext.disabled = state.loading || !state.listHasMore;
+  const entryCount = state.dirs.length + state.files.length;
+  const first = entryCount ? state.listOffset + 1 : 0;
+  const last = state.listOffset + entryCount;
+  elements.pageStatus.textContent = entryCount ? `${first}–${last}` : '0 entries';
   elements.rows.replaceChildren();
   const fragment = document.createDocumentFragment();
   for (const dir of state.dirs) fragment.appendChild(makeRow(dir, true));
@@ -243,6 +263,12 @@ function showDirectFile(metadata) {
   state.parent = directory === '/' ? null : dirname(directory);
   state.dirs = [];
   state.files = [file];
+  state.listOffset = 0;
+  state.listLimit = 100;
+  state.listHasMore = false;
+  state.listCursor = '';
+  state.listNextCursor = '';
+  state.listCursorHistory = [];
   if (state.history[state.historyIndex] !== directory) {
     state.history = state.history.slice(0, state.historyIndex + 1);
     state.history.push(directory);
@@ -263,6 +289,10 @@ async function openFilePath(path, restoring = false) {
     if (!file && listed) {
       file = directFileFromMetadata(metadata);
       state.files.unshift(file);
+      while (state.dirs.length + state.files.length > state.listLimit) {
+        if (state.files.length > 1) state.files.pop();
+        else state.dirs.pop();
+      }
       renderBrowser();
     } else if (!file) {
       file = showDirectFile(metadata);
@@ -330,10 +360,33 @@ async function clearStructures() {
   } finally { setBusy(false); }
 }
 
+async function nextDirectoryPage() {
+  if (!state.listHasMore || !state.listNextCursor) return;
+  const previousCursor = state.listCursor;
+  state.listCursorHistory.push(previousCursor);
+  const loaded = await browse(
+    state.cwd, false, true, state.listNextCursor, state.listOffset + state.listLimit
+  );
+  if (!loaded) state.listCursorHistory.pop();
+  renderBrowser();
+}
+
+async function previousDirectoryPage() {
+  if (!state.listCursorHistory.length) return;
+  const cursor = state.listCursorHistory.pop();
+  const loaded = await browse(
+    state.cwd, false, true, cursor, Math.max(0, state.listOffset - state.listLimit)
+  );
+  if (!loaded) state.listCursorHistory.push(cursor);
+  renderBrowser();
+}
+
 function wireEvents() {
   elements.path.addEventListener('keydown', event => { if (event.key === 'Enter') openLocation(elements.path.value); });
   elements.up.addEventListener('click', () => state.parent && browse(state.parent));
-  elements.refresh.addEventListener('click', () => browse(state.cwd, false));
+  elements.refresh.addEventListener('click', () => browse(state.cwd, false, true, state.listCursor, state.listOffset));
+  elements.pagePrevious.addEventListener('click', previousDirectoryPage);
+  elements.pageNext.addEventListener('click', nextDirectoryPage);
   elements.back.addEventListener('click', () => { if (state.historyIndex > 0) browse(state.history[--state.historyIndex], false); });
   elements.previous.addEventListener('click', () => navigateFile(-1)); elements.next.addEventListener('click', () => navigateFile(1));
   elements.clear.addEventListener('click', clearStructures);

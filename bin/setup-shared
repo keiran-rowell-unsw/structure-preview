@@ -13,9 +13,8 @@ fi
 
 "$PYTHON" - <<'PY'
 import sys
-supported = sys.version_info[:2] == (3, 6) or sys.version_info[:2] == (3, 12)
-if not supported:
-    raise SystemExit("Structure Preview supports the tested Python 3.6 or 3.12 runtimes")
+if sys.version_info[:2] != (3, 12):
+    raise SystemExit("Structure Preview requires the tested Python 3.12 runtime")
 PY
 
 umask 022
@@ -24,12 +23,8 @@ if [[ -e "$VENV" ]]; then
   exit 1
 fi
 "$PYTHON" -m venv "$VENV"
-if "$VENV/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 6) else 1)'; then
-  "$VENV/bin/python" -m pip install --upgrade 'pip==21.3.1'
-else
-  "$VENV/bin/python" -m pip install --upgrade pip
-fi
-"$VENV/bin/pip" install --requirement "$APP_ROOT/requirements.txt"
+"$VENV/bin/python" -m pip install --upgrade pip
+"$VENV/bin/pip" install --only-binary=:all: --requirement "$APP_ROOT/requirements.txt"
 "$VENV/bin/python" -m pip check
 "$VENV/bin/python" - <<'PY'
 import flask

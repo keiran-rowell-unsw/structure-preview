@@ -25,7 +25,7 @@ img-src 'self' data: blob:;
 font-src 'self' data:;
 style-src 'self' 'unsafe-inline';
 script-src 'self' 'unsafe-eval';
-connect-src 'self' blob: data:;
+connect-src 'self' blob:;
 worker-src 'self' blob:;
 object-src 'none';
 frame-src 'none';
@@ -34,7 +34,7 @@ form-action 'none';
 frame-ancestors 'none'
 ```
 
-Mol* requires inline styles, dynamic code generation, and a bundled data-URI WebAssembly fetch, so `style-src 'unsafe-inline'`, `script-src 'unsafe-eval'`, and `connect-src data:` remain. Inline scripts, external scripts, plugins, external forms, and framing are prohibited. Structure-derived Mol* HTML labels are disabled rather than relying on CSP to sanitize them.
+Mol* requires inline styles and dynamic code generation, so `style-src 'unsafe-inline'` and `script-src 'unsafe-eval'` remain. The unused MP4 encoder and its embedded WebAssembly are excluded from the bundle. Inline scripts, external scripts, plugins, external forms, and framing are prohibited. Structure-derived Mol* HTML labels are disabled rather than relying on CSP to sanitize them.
 
 ## Shared deployment
 

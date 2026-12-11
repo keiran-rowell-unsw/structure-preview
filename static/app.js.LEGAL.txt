@@ -55,15 +55,6 @@ react-dom/cjs/react-dom-client.production.js:
    * LICENSE file in the root directory of this source tree.
    */
 
-h264-mp4-encoder/embuild/dist/h264-mp4-encoder.web.js:
-  /*!
-   * The buffer module from node.js, for the browser.
-   *
-   * @author   Feross Aboukhadijeh <http://feross.org>
-   * @license  MIT
-   */
-  /*! safe-buffer. MIT License. Feross Aboukhadijeh <https://feross.org/opensource> */
-
 immutable/dist/immutable.es.js:
   /**
    * @license

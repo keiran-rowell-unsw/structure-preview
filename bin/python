@@ -6,6 +6,10 @@ export PYTHONDONTWRITEBYTECODE=1
 APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ -n "${STRUCTURE_PREVIEW_PYTHON:-}" ]]; then
+  if ! "$STRUCTURE_PREVIEW_PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)'; then
+    echo "STRUCTURE_PREVIEW_PYTHON must be Python 3.12." >&2
+    exit 1
+  fi
   exec "$STRUCTURE_PREVIEW_PYTHON" "$@"
 fi
 

@@ -6,7 +6,7 @@ await build({
   outfile: 'static/app.js',
   format: 'esm',
   platform: 'browser',
-  alias: { 'h264-mp4-encoder': './node_modules/h264-mp4-encoder/embuild/dist/h264-mp4-encoder.web.js' },
+  alias: { 'h264-mp4-encoder': './frontend-src/h264-disabled.js' },
   target: ['es2020'],
   minify: true,
   sourcemap: false,

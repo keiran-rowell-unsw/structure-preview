@@ -92,10 +92,51 @@ def test_list_hides_dot_and_unsupported_entries(client, files):
     csp = response.headers["Content-Security-Policy"]
     assert "default-src 'self'" in csp
     assert "script-src 'self' 'unsafe-eval'" in csp
-    assert "connect-src 'self' blob: data:" in csp
+    assert "connect-src 'self' blob:" in csp
+    assert "connect-src 'self' blob: data:" not in csp
     assert "base-uri 'none'" in csp
     assert "form-action 'none'" in csp
     assert "frame-ancestors 'none'" in csp
+
+
+def test_directory_listing_is_paginated_at_100_entries(client, tmp_path):
+    for index in reversed(range(205)):
+        (tmp_path / "model-{:03d}.pdb".format(index)).write_text(PDB_TEXT)
+
+    first = client.get("/api/list", query_string={"path": str(tmp_path)}).get_json()
+    assert len(first["entries"]) == 100
+    assert first["offset"] == 0
+    assert first["limit"] == 100
+    assert first["has_previous"] is False
+    assert first["has_more"] is True
+    assert [entry["name"] for entry in first["entries"]] == [
+        "model-{:03d}.pdb".format(index) for index in range(100)
+    ]
+
+    second = client.get(
+        "/api/list",
+        query_string={
+            "path": str(tmp_path), "offset": 100, "cursor": first["next_cursor"]
+        },
+    ).get_json()
+    assert len(second["entries"]) == 100
+    assert second["has_previous"] is True
+    assert second["has_more"] is True
+    assert [entry["name"] for entry in second["entries"]] == [
+        "model-{:03d}.pdb".format(index) for index in range(100, 200)
+    ]
+
+    third = client.get(
+        "/api/list",
+        query_string={
+            "path": str(tmp_path), "offset": 200, "cursor": second["next_cursor"]
+        },
+    ).get_json()
+    assert len(third["entries"]) == 5
+    assert third["has_more"] is False
+    assert [entry["name"] for entry in third["entries"]] == [
+        "model-{:03d}.pdb".format(index) for index in range(200, 205)
+    ]
 
 
 def test_browsing_is_not_confined_to_default_directory(client, files):
